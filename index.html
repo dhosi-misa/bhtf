@@ -1,0 +1,1373 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Floorplan 3D — Local Wall Extrusion Viewer</title>
+  <meta name="description" content="Upload any local floorplan image, zoom in to select a wall by color and continuity, and view extruded 3D walls directly on top of your floorplan." />
+  <meta property="og:title" content="Floorplan 3D — Local Wall Extrusion Viewer" />
+  <meta property="og:description" content="Upload any local floorplan image, zoom in to select a wall by color and continuity, and view extruded 3D walls directly on top of your floorplan." />
+  <meta property="og:type" content="website" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      color: #f4f4f5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    #canvas-host {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+    }
+    #hud {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: env(safe-area-inset-top, 12px) 14px env(safe-area-inset-bottom, 14px);
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      pointer-events: auto;
+      background: rgba(12, 12, 14, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 12px;
+      padding: 10px 14px;
+    }
+    .brand-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .file-label {
+      font-size: 12px;
+      color: #a1a1aa;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 220px;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    button, .file-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #18181b;
+      color: #f4f4f5;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 8px 13px;
+      border-radius: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 38px;
+      transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+    }
+    button:hover, .file-btn:hover {
+      background: #27272a;
+    }
+    button.primary, .file-btn.primary {
+      background: #f4f4f5;
+      color: #09090b;
+      border-color: #f4f4f5;
+      font-weight: 600;
+    }
+    button.primary:hover, .file-btn.primary:hover {
+      background: #ffffff;
+    }
+    button.active {
+      background: #f59e0b;
+      color: #09090b;
+      border-color: #f59e0b;
+      font-weight: 600;
+    }
+    button.active:hover {
+      background: #fbbf24;
+    }
+    button:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+    #empty-prompt {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: auto;
+      background: rgba(14, 14, 17, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 16px;
+      padding: 24px 22px;
+      width: min(370px, 90vw);
+      text-align: center;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    #empty-prompt h1 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      font-weight: 600;
+      text-wrap: balance;
+    }
+    #empty-prompt p {
+      margin: 0 0 18px;
+      font-size: 13px;
+      line-height: 1.55;
+      color: #a1a1aa;
+    }
+    .dock-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 100%;
+      pointer-events: none;
+    }
+    .dock-toggle {
+      pointer-events: auto;
+      margin-bottom: 6px;
+      padding: 6px 14px;
+      min-height: 32px;
+      font-size: 12px;
+      background: rgba(14, 14, 17, 0.94);
+      border-radius: 8px;
+    }
+    .dock {
+      pointer-events: auto;
+      width: min(680px, 100%);
+      background: rgba(14, 14, 17, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+    }
+    .dock.collapsed, .hidden {
+      display: none !important;
+    }
+    .slider-box {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #d4d4d8;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      color: #f4f4f5;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #f59e0b;
+      height: 22px;
+      cursor: pointer;
+    }
+    .dock-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      justify-content: space-between;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      padding-top: 10px;
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    #status-note {
+      font-size: 12px;
+      color: #a1a1aa;
+    }
+    /* Zoom & Tap Wall Picker */
+    #picker-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: #000000;
+      display: flex;
+      flex-direction: column;
+    }
+    .picker-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      background: #09090b;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .picker-title {
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .picker-sub {
+      font-size: 12px;
+      color: #a1a1aa;
+      margin-top: 2px;
+    }
+    #picker-stage {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      touch-action: none;
+      cursor: crosshair;
+    }
+    #picker-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .picker-bottom {
+      background: #09090b;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .picker-inner {
+      width: min(760px, 100%);
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .picker-sliders {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+    }
+    .picker-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .seg-group {
+      display: inline-flex;
+      padding: 3px;
+      gap: 3px;
+      background: #18181b;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: #d4d4d8;
+      min-height: 32px;
+      padding: 6px 10px;
+      font-size: 12px;
+      border-radius: 6px;
+    }
+    .seg-btn.active {
+      background: #f59e0b;
+      color: #09090b;
+      font-weight: 600;
+    }
+    @media (max-width: 520px) {
+      .file-label { display: none; }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.174.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.174.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-host"></div>
+
+  <!-- Interactive Zoom & Tap Wall Picker -->
+  <div id="picker-modal" class="hidden">
+    <div class="picker-top">
+      <div style="min-width: 0;">
+        <div class="picker-title">Zoom in &amp; Tap Walls (Multi-Select Toggle)</div>
+        <div id="picker-sub" class="picker-sub">Tap walls to add/remove · Pinch or scroll to zoom · Drag to pan</div>
+      </div>
+      <div class="btn-row" style="flex-shrink: 0;">
+        <button id="zoom-out" type="button" aria-label="Zoom out">-</button>
+        <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+        <button id="zoom-fit" type="button">Fit</button>
+        <button id="picker-cancel" class="hidden" type="button">Cancel</button>
+      </div>
+    </div>
+    <div id="picker-stage">
+      <canvas id="picker-canvas"></canvas>
+    </div>
+    <div class="picker-bottom">
+      <div class="picker-inner">
+        <div class="picker-sliders">
+          <div class="slider-box">
+            <div class="slider-head">
+              <span>Color Tolerance</span>
+              <span id="tol-val" class="mono">40</span>
+            </div>
+            <input id="tol-slider" type="range" min="10" max="100" step="2" value="40" />
+          </div>
+          <div class="slider-box">
+            <div class="slider-head">
+              <span>Min Continuous Wall Length</span>
+              <span id="len-val" class="mono">36 px</span>
+            </div>
+            <input id="len-slider" type="range" min="8" max="160" step="4" value="36" />
+          </div>
+        </div>
+        <div class="picker-actions">
+          <div class="btn-row">
+            <div class="seg-group">
+              <button id="mode-long" class="seg-btn active" type="button">Connected + Long Spans</button>
+              <button id="mode-strict" class="seg-btn" type="button">Connected Only</button>
+            </div>
+            <button id="thin-btn" class="active" type="button">Strip Thin Strokes: On</button>
+            <button id="clear-sel" type="button">Clear</button>
+          </div>
+          <button id="confirm-walls" class="active" type="button" disabled>Extrude Walls (3D)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="hud">
+    <div class="topbar">
+      <div class="brand-wrap">
+        <div class="brand">Floorplan 3D</div>
+        <div id="file-label" class="file-label"></div>
+      </div>
+      <div class="top-actions">
+        <label class="file-btn primary">
+          <span id="upload-btn-text">Upload Floorplan</span>
+          <input id="file-input" type="file" accept="image/*" hidden />
+        </label>
+        <button id="download-html" type="button" title="Download this standalone index.html for GitHub Pages">Download HTML</button>
+      </div>
+    </div>
+
+    <div id="empty-prompt">
+      <h1>Upload a Local Floorplan</h1>
+      <p>Choose a floorplan image from your phone or computer. Zoom in to tap a wall and extrude continuous walls directly on top of your picture.</p>
+      <label class="file-btn primary" style="width: 100%; min-height: 44px;">
+        Select Floorplan Image
+        <input id="file-input-center" type="file" accept="image/*" hidden />
+      </label>
+    </div>
+
+    <div class="dock-wrap">
+      <button id="dock-toggle" class="dock-toggle" type="button">Hide Controls</button>
+      <div id="dock" class="dock">
+        <div class="slider-box">
+          <div class="slider-head">
+            <span>Wall Height</span>
+            <span id="height-val" class="mono">2.8 m</span>
+          </div>
+          <input id="height-slider" type="range" min="0.5" max="6.0" step="0.1" value="2.8" />
+        </div>
+        <div class="dock-actions">
+          <div class="btn-row">
+            <button id="floor-toggle" class="active" type="button">Floorplan: On</button>
+            <button id="repick-btn" class="hidden" type="button">Pick Wall</button>
+            <button id="reset-cam" type="button">Reset View</button>
+          </div>
+          <div id="status-note" class="mono">No floorplan loaded</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    const host = document.getElementById('canvas-host');
+    const emptyPrompt = document.getElementById('empty-prompt');
+    const fileLabel = document.getElementById('file-label');
+    const uploadBtnText = document.getElementById('upload-btn-text');
+    const fileInput = document.getElementById('file-input');
+    const fileInputCenter = document.getElementById('file-input-center');
+    const downloadHtmlBtn = document.getElementById('download-html');
+    const dockToggle = document.getElementById('dock-toggle');
+    const dock = document.getElementById('dock');
+    const heightSlider = document.getElementById('height-slider');
+    const heightVal = document.getElementById('height-val');
+    const floorToggle = document.getElementById('floor-toggle');
+    const repickBtn = document.getElementById('repick-btn');
+    const resetCamBtn = document.getElementById('reset-cam');
+    const statusNote = document.getElementById('status-note');
+
+    const pickerModal = document.getElementById('picker-modal');
+    const pickerSub = document.getElementById('picker-sub');
+    const pickerStage = document.getElementById('picker-stage');
+    const pickerCanvas = document.getElementById('picker-canvas');
+    const zoomOutBtn = document.getElementById('zoom-out');
+    const zoomInBtn = document.getElementById('zoom-in');
+    const zoomFitBtn = document.getElementById('zoom-fit');
+    const pickerCancelBtn = document.getElementById('picker-cancel');
+    const tolSlider = document.getElementById('tol-slider');
+    const tolVal = document.getElementById('tol-val');
+    const lenSlider = document.getElementById('len-slider');
+    const lenVal = document.getElementById('len-val');
+    const modeLongBtn = document.getElementById('mode-long');
+    const modeStrictBtn = document.getElementById('mode-strict');
+    const thinBtn = document.getElementById('thin-btn');
+    const clearSelBtn = document.getElementById('clear-sel');
+    const confirmWallsBtn = document.getElementById('confirm-walls');
+
+    // Detect software WebGL strictly for rendering cost pacing
+    const isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement('canvas').getContext('webgl2');
+        if (!probe) return true;
+        const ext = probe.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+        const gpu = String(probe.getParameter(param));
+        probe.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return false;
+      }
+    })();
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftwareGl,
+      alpha: false,
+      powerPreference: 'high-performance'
+    });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0x000000, 1);
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    host.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.22;
+    pmrem.dispose();
+
+    const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.05, 250);
+    camera.position.set(9.5, 7.5, 11.5);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = !isSoftwareGl;
+    controls.dampingFactor = 0.07;
+    controls.minDistance = 1.0;
+    controls.maxDistance = 80;
+    controls.maxPolarAngle = Math.PI * 0.495;
+    controls.target.set(0, 0.9, 0);
+
+    // Soft ambient + directional studio lighting so solid wall surfaces read clearly with zero edge lines
+    scene.add(new THREE.AmbientLight(0xdce3ee, 0.52));
+    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x27272a, 0.55);
+    hemi.position.set(0, 20, 0);
+    scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 0.78);
+    keyLight.position.set(12, 18, 10);
+    if (!isSoftwareGl) {
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.camera.near = 1;
+      keyLight.shadow.camera.far = 50;
+      keyLight.shadow.camera.left = -12;
+      keyLight.shadow.camera.right = 12;
+      keyLight.shadow.camera.top = 12;
+      keyLight.shadow.camera.bottom = -12;
+      keyLight.shadow.bias = -0.0005;
+      keyLight.shadow.normalBias = 0.02;
+    }
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.36);
+    fillLight.position.set(-12, 10, -10);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xe2e8f0, 0.25);
+    rimLight.position.set(0, 6, -15);
+    scene.add(rimLight);
+
+    const modelRoot = new THREE.Group();
+    scene.add(modelRoot);
+
+    const floorplanGroup = new THREE.Group();
+    modelRoot.add(floorplanGroup);
+
+    const wallsGroup = new THREE.Group();
+    modelRoot.add(wallsGroup);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72, metalness: 0.06 });
+
+    // Coalesced on-demand renderer
+    let frameId = 0;
+    let renderBusy = false;
+    let renderDirty = false;
+
+    function afterDraw(cb) {
+      const gl = renderer.getContext();
+      if (!gl || typeof gl.fenceSync !== 'function') {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        const st = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (st === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    }
+
+    function requestRender() {
+      if (renderBusy) {
+        renderDirty = true;
+        return;
+      }
+      renderBusy = true;
+      frameId = requestAnimationFrame(() => {
+        renderDirty = false;
+        const moved = controls.update();
+        renderer.render(scene, camera);
+        const done = () => {
+          renderBusy = false;
+          if (renderDirty || (controls.enableDamping && moved)) {
+            requestRender();
+          }
+        };
+        if (isSoftwareGl) afterDraw(done);
+        else done();
+      });
+    }
+
+    controls.addEventListener('change', requestRender);
+    if (!isSoftwareGl) renderer.compile(scene, camera);
+    requestRender();
+
+    const state = {
+      source: null,
+      seeds: [],
+      exclusions: [],
+      lastFinalMask: null,
+      hasConfirmed: false,
+      wallHeight: 2.8,
+      showFloorplan: true,
+      colorTolerance: 40,
+      minWallLength: 36,
+      stripThinStrokes: true,
+      strictlyConnected: false,
+      maskCanvas: null,
+      view: { scale: 1, offsetX: 0, offsetY: 0 }
+    };
+
+    function syncTransforms() {
+      wallsGroup.scale.y = state.wallHeight;
+      floorplanGroup.visible = state.showFloorplan;
+      requestRender();
+    }
+
+    function fitPicker() {
+      if (!state.source) return;
+      const w = pickerStage.clientWidth || window.innerWidth;
+      const h = pickerStage.clientHeight || window.innerHeight;
+      const pad = 24;
+      const sc = Math.max(0.05, Math.min((w - pad * 2) / state.source.dCan.width, (h - pad * 2) / state.source.dCan.height));
+      state.view = {
+        scale: sc,
+        offsetX: (w - state.source.dCan.width * sc) * 0.5,
+        offsetY: (h - state.source.dCan.height * sc) * 0.5
+      };
+      drawPicker();
+    }
+
+    function drawPicker() {
+      if (!state.source) return;
+      const w = pickerStage.clientWidth || window.innerWidth;
+      const h = pickerStage.clientHeight || window.innerHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      pickerCanvas.width = Math.max(1, Math.round(w * dpr));
+      pickerCanvas.height = Math.max(1, Math.round(h * dpr));
+      const ctx = pickerCanvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#050507';
+      ctx.fillRect(0, 0, w, h);
+
+      const { scale, offsetX, offsetY } = state.view;
+      const dw = state.source.dCan.width * scale;
+      const dh = state.source.dCan.height * scale;
+      ctx.imageSmoothingEnabled = scale < 2;
+      ctx.drawImage(state.source.dCan, offsetX, offsetY, dw, dh);
+
+      if (state.maskCanvas) {
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(state.maskCanvas, offsetX, offsetY, dw, dh);
+        ctx.restore();
+      }
+
+      for (const sd of state.seeds) {
+        const px = offsetX + sd.normX * dw;
+        const py = offsetY + sd.normY * dh;
+        ctx.save();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 8, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(px, py, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      for (const ex of state.exclusions) {
+        const px = offsetX + ex.normX * dw;
+        const py = offsetY + ex.normY * dh;
+        ctx.save();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function zoomPickerAt(factor, clientX, clientY) {
+      const rect = pickerStage.getBoundingClientRect();
+      const cx = clientX !== undefined ? clientX - rect.left : rect.width * 0.5;
+      const cy = clientY !== undefined ? clientY - rect.top : rect.height * 0.5;
+      const next = Math.max(0.05, Math.min(18, state.view.scale * factor));
+      const r = next / state.view.scale;
+      state.view = {
+        scale: next,
+        offsetX: cx - (cx - state.view.offsetX) * r,
+        offsetY: cy - (cy - state.view.offsetY) * r
+      };
+      drawPicker();
+    }
+
+    function extrudeFromSeeds() {
+      const src = state.source;
+      if (!src) return;
+
+      while (wallsGroup.children.length) {
+        const c = wallsGroup.children[0];
+        wallsGroup.remove(c);
+        if (c.geometry) c.geometry.dispose();
+      }
+
+      if (state.seeds.length === 0) {
+        state.maskCanvas = null;
+        state.lastFinalMask = null;
+        drawPicker();
+        pickerSub.textContent = 'Tap walls to select (tap highlighted walls again to deselect)';
+        confirmWallsBtn.disabled = true;
+        statusNote.textContent = '0 wall segments';
+        syncTransforms();
+        return;
+      }
+
+      const mw = src.w, mh = src.h, total = mw * mh;
+      const tolSq = state.colorTolerance * state.colorTolerance;
+      const finalMask = new Uint8Array(total);
+      const dx8 = [-1, 0, 1, -1, 1, -1, 0, 1];
+      const dy8 = [-1, -1, -1, 0, 0, 1, 1, 1];
+
+      // Precompute exclusion pixel indices
+      const exclSet = new Set();
+      for (const ex of state.exclusions) {
+        const exX = Math.max(0, Math.min(mw - 1, Math.round(ex.normX * (mw - 1))));
+        const exY = Math.max(0, Math.min(mh - 1, Math.round(ex.normY * (mh - 1))));
+        for (let dy = -2; dy <= 2; dy++) {
+          const ny = exY + dy;
+          if (ny < 0 || ny >= mh) continue;
+          for (let dx = -2; dx <= 2; dx++) {
+            const nx = exX + dx;
+            if (nx >= 0 && nx < mw) exclSet.add(ny * mw + nx);
+          }
+        }
+      }
+
+      let kept = 0;
+      let removed = 0;
+
+      const visited = new Uint8Array(total);
+      const queue = new Int32Array(total);
+      const comp = new Int32Array(total);
+
+      for (const seed of state.seeds) {
+        const sx = Math.max(0, Math.min(mw - 1, Math.round(seed.normX * (mw - 1))));
+        const sy = Math.max(0, Math.min(mh - 1, Math.round(seed.normY * (mh - 1))));
+
+        const ci = (sy * mw + sx) * 3;
+        const cr = src.rgb[ci], cg = src.rgb[ci + 1], cb = src.rgb[ci + 2];
+        let sr = 0, sg = 0, sb = 0, cnt = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = sy + dy;
+          if (ny < 0 || ny >= mh) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = sx + dx;
+            if (nx < 0 || nx >= mw) continue;
+            const idx = (ny * mw + nx) * 3;
+            const r = src.rgb[idx], g = src.rgb[idx + 1], b = src.rgb[idx + 2];
+            if (Math.hypot(r - cr, g - cg, b - cb) <= 28) { sr += r; sg += g; sb += b; cnt++; }
+          }
+        }
+        const r0 = cnt ? Math.round(sr / cnt) : cr;
+        const g0 = cnt ? Math.round(sg / cnt) : cg;
+        const b0 = cnt ? Math.round(sb / cnt) : cb;
+
+        const colorMask = new Uint8Array(total);
+        for (let i = 0; i < total; i++) {
+          if (src.alpha[i] < 32) continue;
+          const p = i * 3;
+          const dr = src.rgb[p] - r0, dg = src.rgb[p + 1] - g0, db = src.rgb[p + 2] - b0;
+          if (dr * dr + dg * dg + db * db <= tolSq) colorMask[i] = 1;
+        }
+        const seedIdx = sy * mw + sx;
+        colorMask[seedIdx] = 1;
+
+        let cleaned = colorMask;
+        if (state.stripThinStrokes) {
+          let l = 0; while (sx - l - 1 >= 0 && l < 20 && colorMask[sy * mw + (sx - l - 1)]) l++;
+          let r = 0; while (sx + r + 1 < mw && r < 20 && colorMask[sy * mw + (sx + r + 1)]) r++;
+          let u = 0; while (sy - u - 1 >= 0 && u < 20 && colorMask[(sy - u - 1) * mw + sx]) u++;
+          let d = 0; while (sy + d + 1 < mh && d < 20 && colorMask[(sy + d + 1) * mw + sx]) d++;
+          const minN = Math.min(l + r + 1, u + d + 1) >= 5 ? 4 : 3;
+
+          const eroded = new Uint8Array(total);
+          for (let y = 1; y < mh - 1; y++) {
+            const row = y * mw;
+            for (let x = 1; x < mw - 1; x++) {
+              const i = row + x;
+              if (!colorMask[i]) continue;
+              if (colorMask[i - 1] + colorMask[i + 1] + colorMask[i - mw] + colorMask[i + mw] >= minN) eroded[i] = 1;
+            }
+          }
+          eroded[seedIdx] = 1;
+          const dilated = new Uint8Array(total);
+          for (let y = 0; y < mh; y++) {
+            const row = y * mw;
+            for (let x = 0; x < mw; x++) {
+              const i = row + x;
+              if (!colorMask[i]) continue;
+              if (eroded[i] || (x > 0 && eroded[i - 1]) || (x + 1 < mw && eroded[i + 1]) || (y > 0 && eroded[i - mw]) || (y + 1 < mh && eroded[i + mw])) {
+                dilated[i] = 1;
+              }
+            }
+          }
+          cleaned = dilated;
+        }
+
+        visited.fill(0);
+        let startSeed = seedIdx;
+        if (!cleaned[startSeed]) {
+          outerS: for (let rad = 1; rad <= 3; rad++) {
+            for (let dy = -rad; dy <= rad; dy++) {
+              for (let dx = -rad; dx <= rad; dx++) {
+                const nx = sx + dx, ny = sy + dy;
+                if (nx >= 0 && nx < mw && ny >= 0 && ny < mh && cleaned[ny * mw + nx]) {
+                  startSeed = ny * mw + nx;
+                  break outerS;
+                }
+              }
+            }
+          }
+        }
+
+        for (let start = 0; start < total; start++) {
+          const cand = start === 0 && cleaned[startSeed] && !visited[startSeed] ? startSeed : start;
+          if (!cleaned[cand] || visited[cand]) continue;
+          let head = 0, tail = 0, minX = mw, maxX = 0, minY = mh, maxY = 0;
+          let hasSeed = false, isExcluded = false;
+          queue[tail++] = cand;
+          visited[cand] = 1;
+          while (head < tail) {
+            const curr = queue[head++];
+            comp[head - 1] = curr;
+            if (curr === startSeed) hasSeed = true;
+            if (exclSet.has(curr)) isExcluded = true;
+            const cx = curr % mw, cy = (curr - cx) / mw;
+            if (cx < minX) minX = cx; if (cx > maxX) maxX = cx;
+            if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
+            for (let k = 0; k < 8; k++) {
+              const nx = cx + dx8[k], ny = cy + dy8[k];
+              if (nx < 0 || nx >= mw || ny < 0 || ny >= mh) continue;
+              const ni = ny * mw + nx;
+              if (cleaned[ni] && !visited[ni]) { visited[ni] = 1; queue[tail++] = ni; }
+            }
+          }
+          const span = Math.max(maxX - minX + 1, maxY - minY + 1);
+          const minArea = Math.max(12, Math.round(state.minWallLength * 1.6));
+          const keep = !isExcluded && (hasSeed || (!state.strictlyConnected && span >= state.minWallLength && tail >= minArea));
+          if (keep) {
+            kept++;
+            for (let k = 0; k < tail; k++) finalMask[comp[k]] = 1;
+          } else {
+            removed++;
+          }
+        }
+      }
+
+      state.lastFinalMask = finalMask;
+
+      // Build preview mask canvas
+      const mc = document.createElement('canvas');
+      mc.width = mw; mc.height = mh;
+      const mCtx = mc.getContext('2d');
+      const mImg = mCtx.createImageData(mw, mh);
+      for (let i = 0; i < total; i++) {
+        if (finalMask[i]) {
+          const p = i * 4;
+          mImg.data[p] = 245; mImg.data[p + 1] = 158; mImg.data[p + 2] = 11; mImg.data[p + 3] = 165;
+        }
+      }
+      mCtx.putImageData(mImg, 0, 0);
+      state.maskCanvas = mc;
+      drawPicker();
+
+      // Downsample to 260px extrusion grid
+      const maxGrid = 260;
+      const gScale = Math.min(1, maxGrid / Math.max(mw, mh));
+      const gw = Math.max(8, Math.round(mw * gScale));
+      const gh = Math.max(8, Math.round(mh * gScale));
+      const gridData = new Uint8Array(gw * gh);
+
+      for (let gy = 0; gy < gh; gy++) {
+        const sy0 = Math.floor((gy * mh) / gh);
+        const sy1 = Math.max(sy0 + 1, Math.floor(((gy + 1) * mh) / gh));
+        for (let gx = 0; gx < gw; gx++) {
+          const sx0 = Math.floor((gx * mw) / gw);
+          const sx1 = Math.max(sx0 + 1, Math.floor(((gx + 1) * mw) / gw));
+          let wp = 0, tp = 0;
+          for (let py = sy0; py < sy1; py++) {
+            const ro = py * mw;
+            for (let px = sx0; px < sx1; px++) { tp++; if (finalMask[ro + px]) wp++; }
+          }
+          if (tp > 0 && wp / tp >= 0.3) gridData[gy * gw + gx] = 1;
+        }
+      }
+
+      const mVisited = new Uint8Array(gw * gh);
+      const rects = [];
+      for (let y = 0; y < gh; y++) {
+        for (let x = 0; x < gw; x++) {
+          const s = y * gw + x;
+          if (!gridData[s] || mVisited[s]) continue;
+          let w = 1;
+          while (x + w < gw && gridData[y * gw + x + w] && !mVisited[y * gw + x + w]) w++;
+          let h = 1;
+          outer: while (y + h < gh) {
+            const rb = (y + h) * gw;
+            for (let dx = 0; dx < w; dx++) { if (!gridData[rb + x + dx] || mVisited[rb + x + dx]) break outer; }
+            h++;
+          }
+          for (let dy = 0; dy < h; dy++) {
+            const rb = (y + dy) * gw;
+            for (let dx = 0; dx < w; dx++) mVisited[rb + x + dx] = 1;
+          }
+          rects.push({ x, y, w, h });
+        }
+      }
+
+      const aspect = src.natW / src.natH;
+      const worldW = aspect >= 1 ? 10 : 10 * aspect;
+      const worldD = aspect >= 1 ? 10 / aspect : 10;
+      const cw = worldW / gw, cd = worldD / gh, hw = worldW * 0.5, hd = worldD * 0.5;
+      const boxCount = rects.length;
+      const pos = new Float32Array(boxCount * 72);
+      const norm = new Float32Array(boxCount * 72);
+      const idx = new Uint32Array(boxCount * 36);
+      let vo = 0, io = 0;
+
+      for (let r = 0; r < boxCount; r++) {
+        const rc = rects[r];
+        const x0 = rc.x * cw - hw, x1 = (rc.x + rc.w) * cw - hw;
+        const z0 = rc.y * cd - hd, z1 = (rc.y + rc.h) * cd - hd;
+        const bv = r * 24;
+        const face = (ax,ay,az,bx,by,bz,cx,cy,cz,dx,dy,dz,nx,ny,nz,fi) => {
+          const fb = bv + fi * 4;
+          pos[vo]=ax; pos[vo+1]=ay; pos[vo+2]=az;
+          pos[vo+3]=bx; pos[vo+4]=by; pos[vo+5]=bz;
+          pos[vo+6]=cx; pos[vo+7]=cy; pos[vo+8]=cz;
+          pos[vo+9]=dx; pos[vo+10]=dy; pos[vo+11]=dz;
+          for (let k=0; k<4; k++) { norm[vo+k*3]=nx; norm[vo+k*3+1]=ny; norm[vo+k*3+2]=nz; }
+          idx[io]=fb; idx[io+1]=fb+1; idx[io+2]=fb+2; idx[io+3]=fb; idx[io+4]=fb+2; idx[io+5]=fb+3;
+          vo += 12; io += 6;
+        };
+        face(x0,1,z1, x1,1,z1, x1,1,z0, x0,1,z0, 0,1,0, 0);
+        face(x0,0,z0, x1,0,z0, x1,0,z1, x0,0,z1, 0,-1,0, 1);
+        face(x0,0,z1, x1,0,z1, x1,1,z1, x0,1,z1, 0,0,1, 2);
+        face(x1,0,z0, x0,0,z0, x0,1,z0, x1,1,z0, 0,0,-1, 3);
+        face(x1,0,z1, x1,0,z0, x1,1,z0, x1,1,z1, 1,0,0, 4);
+        face(x0,0,z0, x0,0,z1, x0,1,z1, x0,1,z0, -1,0,0, 5);
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+      geo.setIndex(new THREE.BufferAttribute(idx, 1));
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+
+      const mesh = new THREE.Mesh(geo, wallMat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      wallsGroup.add(mesh);
+
+      pickerSub.textContent = state.seeds.length + ' pick(s) · ' + kept + ' wall span(s) · ' + removed + ' skipped (tap highlighted to toggle off)';
+      confirmWallsBtn.disabled = boxCount === 0;
+      statusNote.textContent = boxCount + ' wall segments';
+      syncTransforms();
+    }
+
+    async function handleFile(file) {
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      try {
+        const img = await new Promise((res, rej) => {
+          const el = new Image();
+          el.onload = () => res(el);
+          el.onerror = () => rej(new Error('Invalid image'));
+          el.src = url;
+        });
+        const natW = img.naturalWidth || img.width;
+        const natH = img.naturalHeight || img.height;
+
+        const maxTex = 2048;
+        const ts = Math.min(1, maxTex / Math.max(natW, natH));
+        const dCan = document.createElement('canvas');
+        dCan.width = Math.max(1, Math.round(natW * ts));
+        dCan.height = Math.max(1, Math.round(natH * ts));
+        const dCtx = dCan.getContext('2d');
+        dCtx.fillStyle = '#f4f4f5';
+        dCtx.fillRect(0, 0, dCan.width, dCan.height);
+        dCtx.drawImage(img, 0, 0, dCan.width, dCan.height);
+
+        while (floorplanGroup.children.length) {
+          const c = floorplanGroup.children[0];
+          floorplanGroup.remove(c);
+          if (c.geometry) c.geometry.dispose();
+          if (c.material) { c.material.map?.dispose(); c.material.dispose(); }
+        }
+
+        const aspect = natW / natH;
+        const worldW = aspect >= 1 ? 10 : 10 * aspect;
+        const worldD = aspect >= 1 ? 10 / aspect : 10;
+        const fTex = new THREE.CanvasTexture(dCan);
+        fTex.colorSpace = THREE.SRGBColorSpace;
+        fTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        const fGeo = new THREE.PlaneGeometry(worldW, worldD);
+        fGeo.rotateX(-Math.PI / 2);
+        const fMesh = new THREE.Mesh(
+          fGeo,
+          new THREE.MeshBasicMaterial({ map: fTex, side: THREE.DoubleSide })
+        );
+        fMesh.position.y = -0.002;
+        floorplanGroup.add(fMesh);
+
+        const maxWork = 560;
+        const ws = Math.min(1, maxWork / Math.max(natW, natH));
+        const w = Math.max(16, Math.round(natW * ws));
+        const h = Math.max(16, Math.round(natH * ws));
+        const wCan = document.createElement('canvas');
+        wCan.width = w; wCan.height = h;
+        const wCtx = wCan.getContext('2d', { willReadFrequently: true });
+        wCtx.fillStyle = '#f4f4f5';
+        wCtx.fillRect(0, 0, w, h);
+        wCtx.drawImage(img, 0, 0, w, h);
+        const data = wCtx.getImageData(0, 0, w, h).data;
+        const total = w * h;
+        const rgb = new Uint8Array(total * 3);
+        const alpha = new Uint8Array(total);
+        for (let i = 0; i < total; i++) {
+          const p = i * 4, r3 = i * 3;
+          rgb[r3] = data[p]; rgb[r3 + 1] = data[p + 1]; rgb[r3 + 2] = data[p + 2];
+          alpha[i] = data[p + 3];
+        }
+
+        state.source = { natW, natH, w, h, dCan, rgb, alpha };
+        state.seeds = [];
+        state.exclusions = [];
+        state.lastFinalMask = null;
+        state.maskCanvas = null;
+        state.hasConfirmed = false;
+        fileLabel.textContent = file.name;
+        uploadBtnText.textContent = 'Replace Plan';
+        confirmWallsBtn.disabled = true;
+        pickerCancelBtn.classList.add('hidden');
+        pickerSub.textContent = 'Tap walls to select (tap selected walls again to deselect)';
+        emptyPrompt.style.display = 'none';
+        repickBtn.classList.remove('hidden');
+        pickerModal.classList.remove('hidden');
+        fitPicker();
+        requestRender();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    // Drag-and-drop on empty prompt
+    emptyPrompt.addEventListener('dragover', (e) => e.preventDefault());
+    emptyPrompt.addEventListener('drop', (e) => {
+      e.preventDefault();
+      handleFile(e.dataTransfer?.files?.[0]);
+    });
+
+    // Pointer Zoom/Pan/Tap in Picker
+    const ptrs = new Map();
+    let dragStart = null;
+    let pinchStart = null;
+
+    pickerStage.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      zoomPickerAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY);
+    }, { passive: false });
+
+    pickerStage.addEventListener('pointerdown', (e) => {
+      pickerStage.setPointerCapture(e.pointerId);
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (ptrs.size === 1) {
+        dragStart = { x: e.clientX, y: e.clientY, moved: false };
+        pinchStart = null;
+      } else if (ptrs.size === 2) {
+        const pts = Array.from(ptrs.values());
+        dragStart = null;
+        pinchStart = {
+          dist: Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)),
+          midX: (pts[0].x + pts[1].x) * 0.5,
+          midY: (pts[0].y + pts[1].y) * 0.5,
+          view: { ...state.view }
+        };
+      }
+    });
+
+    pickerStage.addEventListener('pointermove', (e) => {
+      const prev = ptrs.get(e.pointerId);
+      if (!prev) return;
+      const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (ptrs.size === 1 && dragStart) {
+        if (Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) > 6) dragStart.moved = true;
+        if (dragStart.moved) {
+          state.view.offsetX += dx;
+          state.view.offsetY += dy;
+          drawPicker();
+        }
+      } else if (ptrs.size === 2 && pinchStart) {
+        const rect = pickerStage.getBoundingClientRect();
+        const pts = Array.from(ptrs.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const midX = (pts[0].x + pts[1].x) * 0.5, midY = (pts[0].y + pts[1].y) * 0.5;
+        const nextScale = Math.max(0.05, Math.min(18, pinchStart.view.scale * (dist / pinchStart.dist)));
+        const r = nextScale / pinchStart.view.scale;
+        state.view = {
+          scale: nextScale,
+          offsetX: (midX - rect.left) - ((pinchStart.midX - rect.left) - pinchStart.view.offsetX) * r,
+          offsetY: (midY - rect.top) - ((pinchStart.midY - rect.top) - pinchStart.view.offsetY) * r
+        };
+        drawPicker();
+      }
+    });
+
+    function findNearestMaskHit(sx, sy) {
+      if (!state.lastFinalMask || !state.source) return -1;
+      const { w: mw, h: mh } = state.source;
+      const idx0 = sy * mw + sx;
+      if (state.lastFinalMask[idx0]) return idx0;
+      for (let rad = 1; rad <= 2; rad++) {
+        for (let dy = -rad; dy <= rad; dy++) {
+          const ny = sy + dy;
+          if (ny < 0 || ny >= mh) continue;
+          for (let dx = -rad; dx <= rad; dx++) {
+            const nx = sx + dx;
+            if (nx >= 0 && nx < mw && state.lastFinalMask[ny * mw + nx]) {
+              return ny * mw + nx;
+            }
+          }
+        }
+      }
+      return -1;
+    }
+
+    function getMaskComponentSet(startIdx) {
+      const { w: mw, h: mh } = state.source;
+      const mask = state.lastFinalMask;
+      const compSet = new Set();
+      const q = [startIdx];
+      compSet.add(startIdx);
+      const dx8 = [-1, 0, 1, -1, 1, -1, 0, 1];
+      const dy8 = [-1, -1, -1, 0, 0, 1, 1, 1];
+      let head = 0;
+      while (head < q.length) {
+        const curr = q[head++];
+        const cx = curr % mw, cy = (curr - cx) / mw;
+        for (let k = 0; k < 8; k++) {
+          const nx = cx + dx8[k], ny = cy + dy8[k];
+          if (nx < 0 || nx >= mw || ny < 0 || ny >= mh) continue;
+          const ni = ny * mw + nx;
+          if (mask[ni] && !compSet.has(ni)) {
+            compSet.add(ni);
+            q.push(ni);
+          }
+        }
+      }
+      return compSet;
+    }
+
+    function toggleWallTap(normX, normY, screenLx, screenLy) {
+      const { w: mw, h: mh, dCan } = state.source;
+      const dw = dCan.width * state.view.scale;
+      const dh = dCan.height * state.view.scale;
+
+      // 1. Tap near an existing exclusion marker -> toggle it back ON
+      const exclIdx = state.exclusions.findIndex((ex) => {
+        const px = state.view.offsetX + ex.normX * dw;
+        const py = state.view.offsetY + ex.normY * dh;
+        return Math.hypot(px - screenLx, py - screenLy) <= 18;
+      });
+      if (exclIdx !== -1) {
+        state.exclusions.splice(exclIdx, 1);
+        extrudeFromSeeds();
+        return;
+      }
+
+      // 2. Tap near an existing seed pin -> toggle that seed OFF
+      const seedPinIdx = state.seeds.findIndex((sd) => {
+        const px = state.view.offsetX + sd.normX * dw;
+        const py = state.view.offsetY + sd.normY * dh;
+        return Math.hypot(px - screenLx, py - screenLy) <= 18;
+      });
+      if (seedPinIdx !== -1) {
+        state.seeds.splice(seedPinIdx, 1);
+        if (state.seeds.length === 0) state.exclusions = [];
+        extrudeFromSeeds();
+        return;
+      }
+
+      // 3. Tap on an already-highlighted amber wall -> toggle that wall component OFF
+      const sx = Math.max(0, Math.min(mw - 1, Math.round(normX * (mw - 1))));
+      const sy = Math.max(0, Math.min(mh - 1, Math.round(normY * (mh - 1))));
+      const hitIdx = findNearestMaskHit(sx, sy);
+
+      if (hitIdx !== -1) {
+        const compSet = getMaskComponentSet(hitIdx);
+        const prevLen = state.seeds.length;
+        state.seeds = state.seeds.filter((sd) => {
+          const ssx = Math.max(0, Math.min(mw - 1, Math.round(sd.normX * (mw - 1))));
+          const ssy = Math.max(0, Math.min(mh - 1, Math.round(sd.normY * (mh - 1))));
+          return !compSet.has(ssy * mw + ssx);
+        });
+        if (state.seeds.length === 0) {
+          state.exclusions = [];
+          extrudeFromSeeds();
+          return;
+        }
+        const removedSeed = state.seeds.length < prevLen;
+        extrudeFromSeeds();
+        // If still highlighted via another seed's long-span match, add persistent exclusion
+        if (!removedSeed || (state.lastFinalMask && state.lastFinalMask[hitIdx] === 1)) {
+          state.exclusions.push({ normX, normY });
+          extrudeFromSeeds();
+        }
+        return;
+      }
+
+      // 4. Tap on an unselected wall -> add seed to multi-selection
+      state.seeds.push({ normX, normY });
+      extrudeFromSeeds();
+    }
+
+    function onPickerPointerEnd(e) {
+      const tap = ptrs.size === 1 && dragStart && !dragStart.moved;
+      ptrs.delete(e.pointerId);
+      if (ptrs.size < 2) pinchStart = null;
+      if (tap && state.source) {
+        const rect = pickerStage.getBoundingClientRect();
+        const lx = e.clientX - rect.left, ly = e.clientY - rect.top;
+        const normX = (lx - state.view.offsetX) / (state.source.dCan.width * state.view.scale);
+        const normY = (ly - state.view.offsetY) / (state.source.dCan.height * state.view.scale);
+        if (normX >= 0 && normX <= 1 && normY >= 0 && normY <= 1) {
+          toggleWallTap(normX, normY, lx, ly);
+        }
+      }
+    }
+    pickerStage.addEventListener('pointerup', onPickerPointerEnd);
+    pickerStage.addEventListener('pointercancel', onPickerPointerEnd);
+
+    zoomInBtn.addEventListener('click', () => zoomPickerAt(1.35));
+    zoomOutBtn.addEventListener('click', () => zoomPickerAt(1 / 1.35));
+    zoomFitBtn.addEventListener('click', fitPicker);
+
+    tolSlider.addEventListener('input', (e) => {
+      state.colorTolerance = parseInt(e.target.value, 10);
+      tolVal.textContent = String(state.colorTolerance);
+      extrudeFromSeeds();
+    });
+    lenSlider.addEventListener('input', (e) => {
+      state.minWallLength = parseInt(e.target.value, 10);
+      lenVal.textContent = state.minWallLength + ' px';
+      extrudeFromSeeds();
+    });
+    modeLongBtn.addEventListener('click', () => {
+      state.strictlyConnected = false;
+      modeLongBtn.classList.add('active');
+      modeStrictBtn.classList.remove('active');
+      lenSlider.disabled = false;
+      extrudeFromSeeds();
+    });
+    modeStrictBtn.addEventListener('click', () => {
+      state.strictlyConnected = true;
+      modeStrictBtn.classList.add('active');
+      modeLongBtn.classList.remove('active');
+      lenSlider.disabled = true;
+      extrudeFromSeeds();
+    });
+    thinBtn.addEventListener('click', () => {
+      state.stripThinStrokes = !state.stripThinStrokes;
+      thinBtn.textContent = 'Strip Thin Strokes: ' + (state.stripThinStrokes ? 'On' : 'Off');
+      thinBtn.classList.toggle('active', state.stripThinStrokes);
+      extrudeFromSeeds();
+    });
+    clearSelBtn.addEventListener('click', () => {
+      state.seeds = [];
+      state.exclusions = [];
+      extrudeFromSeeds();
+    });
+    confirmWallsBtn.addEventListener('click', () => {
+      state.hasConfirmed = true;
+      pickerModal.classList.add('hidden');
+      requestRender();
+    });
+    pickerCancelBtn.addEventListener('click', () => {
+      pickerModal.classList.add('hidden');
+    });
+    repickBtn.addEventListener('click', () => {
+      if (state.hasConfirmed) pickerCancelBtn.classList.remove('hidden');
+      pickerModal.classList.remove('hidden');
+      fitPicker();
+    });
+
+    fileInput.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      handleFile(f);
+    });
+    fileInputCenter.addEventListener('change', (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      handleFile(f);
+    });
+
+    heightSlider.addEventListener('input', (e) => {
+      state.wallHeight = parseFloat(e.target.value);
+      heightVal.textContent = state.wallHeight.toFixed(1) + ' m';
+      syncTransforms();
+    });
+
+    floorToggle.addEventListener('click', () => {
+      state.showFloorplan = !state.showFloorplan;
+      floorToggle.textContent = 'Floorplan: ' + (state.showFloorplan ? 'On' : 'Off');
+      floorToggle.classList.toggle('active', state.showFloorplan);
+      syncTransforms();
+    });
+
+    resetCamBtn.addEventListener('click', () => {
+      camera.position.set(9.5, 7.5, 11.5);
+      controls.target.set(0, 0.9, 0);
+      controls.update();
+      requestRender();
+    });
+
+    dockToggle.addEventListener('click', () => {
+      const collapsed = dock.classList.toggle('collapsed');
+      dockToggle.textContent = collapsed ? 'Show Controls' : 'Hide Controls';
+    });
+
+    downloadHtmlBtn.addEventListener('click', async () => {
+      try {
+        const res = await fetch(window.location.href);
+        let html = await res.text();
+        html = html.replace(/<script[^>]*\/@vite\/client[^>]*><\/script>\s*/gi, '');
+        const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'index.html';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      } catch {
+        statusNote.textContent = 'Copy index.html directly from project';
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (!pickerModal.classList.contains('hidden')) fitPicker();
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      requestRender();
+    });
+  </script>
+</body>
+</html>
